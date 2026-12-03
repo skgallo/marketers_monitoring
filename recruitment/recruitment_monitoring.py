@@ -60,11 +60,11 @@ with st.spinner("Loading data…"):
         if live_applied:
             subs = _rollup.prepare_submissions(raw_fixed)
         # Only monitor rides from the start date onward (training and earlier days are ignored).
-        # Change it in Streamlit -> Settings -> Secrets with:  monitor_from = "2026-10-22"
+        # Change it in Streamlit -> Settings -> Secrets with:  monitor_from = "2026-12-03"
         try:
-            MONITOR_FROM = pd.Timestamp(st.secrets.get("monitor_from", "2026-10-22"))
+            MONITOR_FROM = pd.Timestamp(st.secrets.get("monitor_from", "2026-12-03"))
         except Exception:
-            MONITOR_FROM = pd.Timestamp("2026-10-22")
+            MONITOR_FROM = pd.Timestamp("2026-12-03")
         subs = subs[subs["ride_date"].isna() | (subs["ride_date"] >= MONITOR_FROM)].reset_index(drop=True)
         if "batch_code" not in batch_codes.columns:
             st.error("The batch_codes tab was read, but it has no 'batch_code' column. Check that its first row "
@@ -500,9 +500,9 @@ with tab2:
         except Exception:
             _server = None
         try:
-            _form = st.secrets.get("recruitment_form_id", "rec_form_launch0")
+            _form = st.secrets.get("recruitment_form_id", "rec_form_launch")
         except Exception:
-            _form = "rec_form_launch0"
+            _form = "rec_form_launch"
         media_rides = v.media_index(subs_f, batch_codes, reviews)
         if media_rides:
             with st.expander(f"📷 🎧 Photos and audio audits ({len(media_rides)} rides)"):

@@ -26,6 +26,14 @@ import pandas as pd
 # --------------------------------------------------------------------------- configuration
 # For each form: which columns hold the date, the planned batch code, who filled it in and their role.
 # Every value can be overridden in Secrets, e.g.  [forms.bnb_dataentry]  person_col = "enum_name"
+# BnB Data Entry (Launch): enumerator choice list "enumerator_de" — note 42 is Mustapha Kargbo here,
+# while in the E4 lists (Drug Info, Script Checklist) 42 is Davida A L Yambasu.
+DE_CODES = {"11": "Misheal Sellu", "12": "Cecil Massaquoi", "13": "Kadija Esther Kamara", "14": "Daniel T G Sesay",
+            "44": "Fatorma Sheriff", "21": "Celia A R King", "22": "Johnrietta R Sesay", "23": "Lahai Mustapha",
+            "24": "Abdul Aziz Conteh", "25": "Ronald Deen", "26": "Folarin Joah", "27": "Wilfred EA Conteh",
+            "1": "Daniella Mansaray", "41": "Aminata Kamara", "42": "Mustapha Kargbo", "43": "Mamusu Bangura",
+            "2": "Fatu Conteh", "3": "Joseph Samuels", "4": "Kadiatu Nabay", "5": "Sahr Fasuluku"}
+
 FORM_DEFAULTS = {
     "recruitment": {
         "label": "Recruitment",
@@ -83,10 +91,10 @@ FORM_DEFAULTS = {
         "team_cols": ["team"],
         "marketer_cols": ["mkt_id"],
         "exclude": {},
-        "code_maps": {"E2": {"21": "Celia A R King", "22": "Johnrietta R Sesay", "23": "Lahai Mustapha", "24": "Abdul Aziz Conteh", "25": "Ronald Deen", "26": "Folarin Joah", "27": "Wilfred EA Conteh", "1": "Daniella Mansaray"}, "E3": {"21": "Celia A R King", "22": "Johnrietta R Sesay", "23": "Lahai Mustapha", "24": "Abdul Aziz Conteh", "25": "Ronald Deen", "26": "Folarin Joah", "27": "Wilfred EA Conteh", "1": "Daniella Mansaray"}},
+        "code_maps": {r: DE_CODES for r in ("E2", "E3")},
     },
     "dataentry": {
-        # data_entry_launch0 — the sign-up card data entry: ONE submission per card, 27 cards per ride.
+        # data_entry_launch — the sign-up card data entry: ONE submission per card, 27 cards per ride.
         # Encrypted: publish only enumerator, other, starttime, batch_code, team (+ optional endtime, signup).
         "label": "Data Entry (cards)",
         "date_cols": ["starttime", "SubmissionDate"],          # the day the entry was DONE (attendance day)
@@ -97,9 +105,7 @@ FORM_DEFAULTS = {
         "team_cols": ["team"],
         "marketer_cols": [],
         "exclude": {},
-        "code_maps": {"Data entry": {"1": "John", "4": "Kadie", "5": "Sahr", "7": "Joseph", "8": "Emmanuel Bangura",
-                                     "9": "Davida A L Yambasu", "10": "Daniel T G Sesay", "11": "Kadija Esther Kamara",
-                                     "12": "Abdul Aziz Conteh"}},
+        "code_maps": {"Data entry": {**DE_CODES, "8": "Emmanuel Bangura", "6": "John"}},
     },
 }
 FORM_ORDER = ["recruitment", "script", "bnb_druginfo", "bnb_dataentry", "dataentry"]
@@ -221,20 +227,26 @@ def submissions(raw: pd.DataFrame, form: str, cfg: dict, roster: pd.DataFrame) -
     if cfg.get("role_col") and cfg["role_col"] in df.columns:  # no role_col → the form's only role
         role = df[cfg["role_col"]].map(_code).map(cfg["role_map"])
     else:
-        role = pd.Series(next(iter(cfg["person_cols"])), index=df.index)
+        role = pd.Series(None, index=df.index, dtype=object)
+    # role not published / not answered: a form with one role (Drug Info = E4) gets that role
+    if len(cfg["person_cols"]) == 1:
+        role = role.fillna(next(iter(cfg["person_cols"])))
     # who filled it in: the name column for that role; a code is translated with the roster's code column
     code_to_name = {}
     if roster is not None and not roster.empty:
         code_to_name = {c: n for c, n in zip(roster["code"], roster["name"]) if c}
     person = []
     for i in df.index:
-        cols = cfg["person_cols"].get(role[i], []) if pd.notna(role[i]) else []
+        # who filled it in = the enumerator code chosen on the form (never the SurveyCTO login)
+        cols = cfg["person_cols"].get(role[i], []) if pd.notna(role[i]) else \
+            list(dict.fromkeys(c for cs in cfg["person_cols"].values() for c in cs))
         val = None
         for c in cols:
             if c in df.columns and pd.notna(df.at[i, c]) and str(df.at[i, c]).strip():
                 val = str(df.at[i, c]).strip()
                 break
-        cmap = (cfg.get("code_maps") or {}).get(role[i], {}) if pd.notna(role[i]) else {}
+        cmap = (cfg.get("code_maps") or {}).get(role[i], {}) if pd.notna(role[i]) else \
+            {k: v for m in (cfg.get("code_maps") or {}).values() for k, v in m.items()}
         if val is not None and _code(val) in cmap:
             val = cmap[_code(val)]
         elif val is not None and _code(val) in code_to_name:
@@ -243,8 +255,8 @@ def submissions(raw: pd.DataFrame, form: str, cfg: dict, roster: pd.DataFrame) -
             oth = next((str(df.at[i, c]).strip() for c in cfg.get("other_cols", []) if c in df.columns
                         and pd.notna(df.at[i, c]) and str(df.at[i, c]).strip()), None)
             val = oth or val
-        if val is None and "username" in df.columns:
-            val = str(df.at[i, "username"])
+        if val is None:
+            val = "No enumerator selected"
         person.append(val)
     mkt = _first_col(df, cfg.get("marketer_cols") or []).map(_code)
     mkt = mkt.where(mkt.notna(), p.map(lambda d: d.get("mkt_id") if d else None))

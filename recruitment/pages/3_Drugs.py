@@ -128,9 +128,9 @@ for df in (F, D, R, plan):
 st.caption(" · ".join(f"{k}: {v}" for k, v in status.items()))
 
 try:
-    start = pd.Timestamp(st.secrets.get("monitor_from", "2026-11-12"))
+    start = pd.Timestamp(st.secrets.get("monitor_from", "2026-12-03"))
 except Exception:
-    start = pd.Timestamp("2026-11-12")
+    start = pd.Timestamp("2026-12-03")
 days = sorted({d for df in (F, R, plan) if not df.empty for d in df["date"].dropna()} )
 days = [d for d in days if d >= start]
 if not days:
@@ -244,5 +244,6 @@ with st.expander("All drugs recorded (Drug Info), with category and unit"):
         st.dataframe(dd, hide_index=True, width="stretch")
         st.download_button("⬇ Download all drugs (CSV)",
                            D.drop(columns=["key"]).to_csv(index=False).encode("utf-8"), "drugs.csv", "text/csv")
-    st.caption("Category codes used: " + ", ".join(f"{k} = {v}" for k, v in DR.CAT_LABEL.items())
-               + ". Tell the research team if a code is wrong.")
+    st.caption("Core types: **Pain** = pain medicine (tablets or rub/gel) or pain/cold medicine · **Cold** = cold "
+               "medicine or pain/cold medicine · **Infection** = antibiotic or antifungal · **Deworming** = worm "
+               "medicine. Categories are shown as the E4 entered them.")

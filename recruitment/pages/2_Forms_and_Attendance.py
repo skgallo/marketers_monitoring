@@ -13,7 +13,7 @@ Uses the Recruitment app's Secrets (submissions_url, batch_codes_url, e4_url) pl
     bnb_druginfo_url  = "…"      # BnB Drug Information Form data tab
     bnb_dataentry_url = "…"      # BnB Data Entry data tab
     dataentry_url     = "…"      # Data Entry (sign-up cards) data tab — 27 per ride
-    monitor_from      = "2026-11-12"   # optional
+    monitor_from      = "2026-12-03"   # optional
   Optional column overrides if a form uses different field names, e.g.
     [forms.bnb_dataentry]
     role_col = "enum_role"
@@ -197,9 +197,9 @@ roster, plan, subs, status, roster_changes, adjust_raw = load_all()
 if status.get("dataentry") != "not connected":
     F.TRACKED_ROLES.add("Data entry")      # data-entry people now have a form: ✓ / ✗ like everyone else
 try:
-    start = pd.Timestamp(st.secrets.get("monitor_from", "2026-11-12"))
+    start = pd.Timestamp(st.secrets.get("monitor_from", "2026-12-03"))
 except Exception:
-    start = pd.Timestamp("2026-11-12")
+    start = pd.Timestamp("2026-12-03")
 subs = subs.copy()
 subs["date"] = pd.to_datetime(subs["date"], errors="coerce", utc=True).dt.tz_localize(None).dt.normalize()
 roster = roster.copy()

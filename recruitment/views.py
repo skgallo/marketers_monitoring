@@ -2581,7 +2581,7 @@ def timing_crosscheck(subs: pd.DataFrame, e4: pd.DataFrame | None, batch_codes: 
         unmatched = pd.DataFrame()
     return t, css, unmatched
 
-def media_url(filename, form_id, server: str | None, surveycto_form: str = "rec_form_launch0") -> str | None:
+def media_url(filename, form_id, server: str | None, surveycto_form: str = "rec_form_launch") -> str | None:
     """
     Link to a photo/audio file of one submission, in the format SurveyCTO uses for
     attachments in its own exports (API v2). Opens in a browser that is logged in to
@@ -2598,7 +2598,7 @@ def media_url(filename, form_id, server: str | None, surveycto_form: str = "rec_
 
 def media_table(subs: pd.DataFrame, batch_codes: pd.DataFrame | None = None,
                 reviews: pd.DataFrame | None = None, server: str | None = None,
-                surveycto_form: str = "rec_form_launch0") -> pd.DataFrame:
+                surveycto_form: str = "rec_form_launch") -> pd.DataFrame:
     """One row per E1 form with links to its photos and audio audits (or file names if no server is set)."""
     d = subs[subs["role"] == E1]
     present = [(c, lbl) for c, lbl in MEDIA_FIELDS if c in d.columns and d[c].notna().any()]

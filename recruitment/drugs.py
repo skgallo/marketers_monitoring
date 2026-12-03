@@ -16,12 +16,22 @@ import attendance_forms as AF
 
 CORE = ["pain", "dew", "cold", "anti"]
 CORE_LABEL = {"pain": "Pain", "dew": "Deworming", "cold": "Cold", "anti": "Infection"}
-# drug_cat codes in the BnB Drug Info form (choice list "drugcat")
+# Drug categories. Launch forms: a text drug type (choice list "drug_types", fields drug_tp_N / drug_type_N and
+# the list drugtype_total). Launch 0 forms: a number (choice list "drugcat", field drug_cat_N). Both are read.
 CAT_LABEL = {"1": "Pain Medicine", "2": "Antibiotic", "3": "Antifungal", "4": "Deworming", "5": "Vitamins",
              "6": "Candy", "7": "Cold Medicine", "8": "Antimalarial", "9": "Ulcer or anti acid", "10": "Perfume",
-             "-55": "Other"}
-# core types: Infection = antibiotic or antifungal (as in the form's core_anti)
-CAT_CORE = {"1": "pain", "2": "anti", "3": "anti", "4": "dew", "7": "cold"}
+             "-55": "Other",
+             "pain": "Pain medicine (tablets)", "pain_rub": "Pain medicine (rub / gel)",
+             "pain_cold": "Pain / cold medicine", "cold": "Cold medicine", "worm": "Worm medicine",
+             "antibiotic": "Antibiotic", "antifungal": "Antifungal", "antimalarial": "Antimalarial",
+             "vitamin_c": "Vitamin C", "calcium": "Calcium", "multivitamin": "Multivitamins", "ors": "ORS",
+             "candies": "Candy / mints", "herbal_products": "Herbal products", "perfume": "Perfume",
+             "other": "Other drug types"}
+# core types each category counts for (as in the forms' core_* calculations).
+# Launch: pain = pain / pain_rub / pain_cold; cold = cold / pain_cold; infection = antibiotic / antifungal; worm.
+CAT_CORE = {"1": {"pain"}, "2": {"anti"}, "3": {"anti"}, "4": {"dew"}, "7": {"cold"},
+            "pain": {"pain"}, "pain_rub": {"pain"}, "pain_cold": {"pain", "cold"}, "cold": {"cold"},
+            "worm": {"dew"}, "antibiotic": {"anti"}, "antifungal": {"anti"}}
 TREATMENT = {"N": "Normal", "P": "Peddling", "S": "Sit down"}
 TEST_USERNAMES = AF.TEST_USERNAMES
 E4_NAMES = AF.FORM_DEFAULTS["bnb_druginfo"]["code_maps"]["E4"]
@@ -116,6 +126,7 @@ def drug_info(raw: pd.DataFrame) -> tuple:
         name = E4_NAMES.get(enum, r.get("enum_oth") if enum == "-55" else enum)
         no = AF._code(r.get("submission_no")) or "1"
         lst = _split_list(r.get("drugid_total"))
+        types = [t.strip() for t in str(r.get("drugtype_total") or "").split(";")] if isinstance(r.get("drugtype_total"), str) else []
         f = {"date": date[i], "team": team[i], "mkt": mkt[i], "sub_no": no, "e4": name,
              "submitted_at": sub[i], "key": r.get("KEY"), "drugs": lst,
              "new_drugs": AF._code(r.get("new_drugs_yn"))}
@@ -123,9 +134,11 @@ def drug_info(raw: pd.DataFrame) -> tuple:
             f[c] = AF._code(r.get(f"core_{c}"))
         forms.append(f)
         for n, d in enumerate(lst, 1):
-            cat = AF._code(r.get(f"drug_cat_{n}"))
-            if cat == "-55":
-                other = r.get(f"drug_cat_oth_{n}")
+            cat = (AF._code(r.get(f"drug_tp_{n}")) or AF._code(r.get(f"drug_type_{n}"))
+                   or (types[n - 1] if n - 1 < len(types) and types[n - 1] else None)
+                   or AF._code(r.get(f"drug_cat_{n}")))
+            if cat in ("-55", "other"):
+                other = r.get(f"drug_cat_oth_{n}") or r.get(f"drug_type_oth_{n}")
             else:
                 other = None
             unit = r.get(f"unit_{n}")
@@ -143,7 +156,8 @@ def drug_info(raw: pd.DataFrame) -> tuple:
         oth = {(d, m, norm(x)): o for d, m, x, o in zip(kd["date"], kd["mkt"], kd["drug"], kd["cat_other"]) if o}
         D["cat_other"] = [o if o else oth.get(kk) for o, kk in zip(D["cat_other"], k)]
         D["category"] = [CAT_LABEL.get(c, f"Category {c}") if c else "—" for c in D["cat"]]
-        D.loc[D["cat"] == "-55", "category"] = "Other" + D.loc[D["cat"] == "-55", "cat_other"].map(
+        _o = D["cat"].isin(["-55", "other"])
+        D.loc[_o, "category"] = D.loc[_o, "category"] + D.loc[_o, "cat_other"].map(
             lambda x: f" ({x})" if x else "")
     return F, D
 
@@ -198,7 +212,7 @@ def morning_table(F: pd.DataFrame, D: pd.DataFrame, day, plan: pd.DataFrame | No
             row.update({"E4": mr["e4"], "Morning form": mr["submitted_at"].strftime("%H:%M") if pd.notna(mr["submitted_at"]) else "✓",
                         "Drugs in the bag": " · ".join(lst) or "—", "N": str(len(mr["drugs"]))})
             s.update({"E4": "", "Morning form": GREEN, "Drugs in the bag": "", "N": ""})
-            have = {c: (mr.get(c) == "1") or any(CAT_CORE.get(cats.get(norm(x))) == c for x in mr["drugs"]) for c in CORE}
+            have = {c: (mr.get(c) == "1") or any(c in CAT_CORE.get(cats.get(norm(x)), ()) for x in mr["drugs"]) for c in CORE}
             for c in CORE:
                 row[CORE_LABEL[c]], s[CORE_LABEL[c]] = ("✓", GREEN) if have[c] else ("✗", RED)
             miss = [CORE_LABEL[c] for c in CORE if not have[c]]
@@ -276,6 +290,18 @@ def ride_drugs(script_raw: pd.DataFrame) -> pd.DataFrame:
         if not p:
             continue
         names = _repeat_map(r, "drug_name")
+        tp_pre = _repeat_map(r, "drug_tp_pre"); tp_ask = _repeat_map(r, "drug_type")
+        # drug types pre-filled from BnB Drug Info: the checklist carries the marketer's whole list
+        # (ci_drugid_total) and its types (ci_drugtype_total), in the same order
+        types = {}
+        ci_names = _split_list(r.get("ci_drugid_total"))
+        ci_types = [t.strip() for t in str(r.get("ci_drugtype_total") or "").split(";")] \
+            if isinstance(r.get("ci_drugtype_total"), str) else []
+        for nm_, tp_ in zip(ci_names, ci_types):
+            if tp_:
+                types[norm(nm_)] = tp_
+        # per pitched drug (pre-filled, or asked when it wasn't in Drug Info)
+        types.update({norm(names[k]): (tp_pre.get(k) or tp_ask.get(k)) for k in names if (tp_pre.get(k) or tp_ask.get(k))})
         drugs = [names[k] for k in sorted(names)]
         ran_out = _repeat_map(r, "f12"); asked = _repeat_map(r, "f13")
         qs = _repeat_map(r, "f13b"); mentions = _repeat_map(r, "question_mentions")
@@ -293,7 +319,7 @@ def ride_drugs(script_raw: pd.DataFrame) -> pd.DataFrame:
                      "ride": p["ride"], "treatment": p["treatment"],
                      "role": "E4" if AF._code(r.get("role_type")) != "0" else "Supervisor",
                      "submitted_at": AF._naive_dt(pd.Series([r.get("SubmissionDate")])).iloc[0],
-                     "pitched": drugs, "key": r.get("KEY"),
+                     "pitched": drugs, "key": r.get("KEY"), "types": types,
                      "stockout": stockout, "pitch_questions": pitch_q,
                      "pause_q": AF._code(r.get("sd_pause_q")), "pause_who": who,
                      "pause_what": str(r.get("sd_pause_what")).strip() if isinstance(r.get("sd_pause_what"), str) else "",
@@ -346,7 +372,7 @@ def ride_table(R: pd.DataFrame, F: pd.DataFrame, D: pd.DataFrame, day, plan: pd.
             rows.append(row); sty.append(s)
             continue
         if x["treatment"] == "S":
-            row.update({"Drugs pitched (in order)": " → ".join(x["pitched"]) or "none (Sit down)",
+            row.update({"Drugs pitched (in order)": " → ".join(x["pitched"]) or "✓ checklist in — no drugs (Sit down)",
                         "N": str(len(_items(x["pitched"])))})
             for c in CORE:
                 row[CORE_LABEL[c]] = "—"
@@ -359,16 +385,28 @@ def ride_table(R: pd.DataFrame, F: pd.DataFrame, D: pd.DataFrame, day, plan: pd.
             continue
         items = _items(x["pitched"])
         cats = cat_of(D, day, x["mkt"])
+        # drug type recorded on the checklist itself (Launch forms) takes priority over the morning list
+        cats.update(x.get("types") if isinstance(x.get("types"), dict) else {})
         bag = {norm(b) for b in bag_for(F, D, day, x["mkt"])}
         bag_keys = bag | set(cats)
         keys = [resolve(d, bag_keys) for d in items]
         row["Drugs pitched (in order)"] = " → ".join(f"{i + 1}. {p}" for i, p in enumerate(x["pitched"])) or "none recorded"
         row["N"] = str(len(items))
-        have = {c: any(CAT_CORE.get(cats.get(k)) == c for k in keys) for c in CORE}
-        for c in CORE:
-            row[CORE_LABEL[c]], s[CORE_LABEL[c]] = ("✓", GREEN) if have[c] else ("✗", RED)
-        miss = [CORE_LABEL[c] for c in CORE if not have[c]]
-        row["4 core drugs pitched"], s["4 core drugs pitched"] = ("✓", GREEN) if not miss else ("Missing: " + ", ".join(miss), RED)
+        have = {c: any(c in CAT_CORE.get(cats.get(k), ()) for k in keys) for c in CORE}
+        no_type = [d for d, k in zip(items, keys) if not cats.get(k)]
+        if items and len(no_type) == len(items):
+            # no drug type known for any drug: we can't tell, rather than "missing"
+            for c in CORE:
+                row[CORE_LABEL[c]], s[CORE_LABEL[c]] = "?", GREY
+            row["4 core drugs pitched"] = "Can't check: no drug type for these drugs (no Drug Info for this marketer/day, or drug type not published)"
+            s["4 core drugs pitched"] = AMBER
+        else:
+            for c in CORE:
+                row[CORE_LABEL[c]], s[CORE_LABEL[c]] = ("✓", GREEN) if have[c] else ("✗", RED)
+            miss = [CORE_LABEL[c] for c in CORE if not have[c]]
+            row["4 core drugs pitched"], s["4 core drugs pitched"] = ("✓", GREEN) if not miss else ("Missing: " + ", ".join(miss), RED)
+            if no_type:
+                row["4 core drugs pitched"] += f" · no type for: {', '.join(no_type)}"
         if not items:
             s["Drugs pitched (in order)"] = RED
         # order vs the marketer's first ride of the day
