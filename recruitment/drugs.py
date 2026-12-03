@@ -32,6 +32,25 @@ CAT_LABEL = {"1": "Pain Medicine", "2": "Antibiotic", "3": "Antifungal", "4": "D
 CAT_CORE = {"1": {"pain"}, "2": {"anti"}, "3": {"anti"}, "4": {"dew"}, "7": {"cold"},
             "pain": {"pain"}, "pain_rub": {"pain"}, "pain_cold": {"pain", "cold"}, "cold": {"cold"},
             "worm": {"dew"}, "antibiotic": {"anti"}, "antifungal": {"anti"}}
+_LABEL_TO_CODE = {re.sub(r"[^a-z0-9]", "", v.lower()): k for k, v in CAT_LABEL.items() if not k.lstrip("-").isdigit()}
+
+
+def canon_cat(x):
+    """A category as published: a code ('pain', '4'), a label ('Pain medicine (tablets)'), any case/spacing."""
+    if x is None or (isinstance(x, float) and np.isnan(x)):
+        return None
+    s = str(x).strip()
+    if not s or s.lower() in ("nan", "none"):
+        return None
+    s = s[:-2] if s.endswith(".0") else s
+    if s in CAT_LABEL:
+        return s
+    low = s.lower().replace(" ", "_")
+    if low in CAT_LABEL:
+        return low
+    return _LABEL_TO_CODE.get(re.sub(r"[^a-z0-9]", "", s.lower()), s)
+
+
 TREATMENT = {"N": "Normal", "P": "Peddling", "S": "Sit down"}
 TEST_USERNAMES = AF.TEST_USERNAMES
 E4_NAMES = AF.FORM_DEFAULTS["bnb_druginfo"]["code_maps"]["E4"]
@@ -134,9 +153,9 @@ def drug_info(raw: pd.DataFrame) -> tuple:
             f[c] = AF._code(r.get(f"core_{c}"))
         forms.append(f)
         for n, d in enumerate(lst, 1):
-            cat = (AF._code(r.get(f"drug_tp_{n}")) or AF._code(r.get(f"drug_type_{n}"))
-                   or (types[n - 1] if n - 1 < len(types) and types[n - 1] else None)
-                   or AF._code(r.get(f"drug_cat_{n}")))
+            cat = (canon_cat(r.get(f"drug_tp_{n}")) or canon_cat(r.get(f"drug_type_{n}"))
+                   or (canon_cat(types[n - 1]) if n - 1 < len(types) else None)
+                   or canon_cat(r.get(f"drug_cat_{n}")))
             if cat in ("-55", "other"):
                 other = r.get(f"drug_cat_oth_{n}") or r.get(f"drug_type_oth_{n}")
             else:
@@ -298,10 +317,11 @@ def ride_drugs(script_raw: pd.DataFrame) -> pd.DataFrame:
         ci_types = [t.strip() for t in str(r.get("ci_drugtype_total") or "").split(";")] \
             if isinstance(r.get("ci_drugtype_total"), str) else []
         for nm_, tp_ in zip(ci_names, ci_types):
-            if tp_:
-                types[norm(nm_)] = tp_
+            if canon_cat(tp_):
+                types[norm(nm_)] = canon_cat(tp_)
         # per pitched drug (pre-filled, or asked when it wasn't in Drug Info)
-        types.update({norm(names[k]): (tp_pre.get(k) or tp_ask.get(k)) for k in names if (tp_pre.get(k) or tp_ask.get(k))})
+        types.update({norm(names[k]): canon_cat(tp_pre.get(k) or tp_ask.get(k)) for k in names
+                      if canon_cat(tp_pre.get(k) or tp_ask.get(k))})
         drugs = [names[k] for k in sorted(names)]
         ran_out = _repeat_map(r, "f12"); asked = _repeat_map(r, "f13")
         qs = _repeat_map(r, "f13b"); mentions = _repeat_map(r, "question_mentions")
