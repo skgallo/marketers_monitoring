@@ -284,11 +284,15 @@ with tab1:
                "no forms expected anywhere and left out of all checks · **Stopped – invalid** = started but can't count: "
                "left out of averages and treatment balance · **Redone as another ride** = give the replacement code. "
                "Rides where the E1 reported a stop show a suggestion. Saved to the *ride_outcomes* tab of the HFC Sheet "
-               "(the latest saved outcome for a code wins); the cleaning code can read the same tab.")
-    sm = v.outcome_summary(ledger)
+               "(the latest saved outcome for a code wins); the cleaning code can read the same tab. "
+               "Only rides scheduled up to today are listed.")
+    # only rides scheduled up to today (future rides can't have an outcome yet)
+    _today_fn = pd.Timestamp.now(tz="Africa/Freetown").normalize().tz_localize(None)
+    ledger_due = ledger[ledger["_date"].notna() & (ledger["_date"] <= _today_fn)]
+    sm = v.outcome_summary(ledger_due)
     if not sm.empty:
         st.dataframe(sm, hide_index=True, width="stretch")
-    oc_ed = ledger[["Planned code", "_date", "_team", "_ride", "E1 form", "Supervisor form", "Ride outcome",
+    oc_ed = ledger_due[["Planned code", "_date", "_team", "_ride", "E1 form", "Supervisor form", "Ride outcome",
                     "_outcome", "_outcome_suggested", "_outcome_reason", "_outcome_replacement"]].copy()
     oc_ed.insert(0, "Day", oc_ed.pop("_date").map(v.fmt_day))
     oc_ed = oc_ed.rename(columns={"_team": "Team", "_ride": "Ride", "Ride outcome": "Current"})
