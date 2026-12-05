@@ -515,6 +515,9 @@ def name_checks(day, roster: pd.DataFrame, subs: pd.DataFrame) -> pd.DataFrame:
         teams = set(mine["team"]) - {""}
         if not mine.empty and (not x["team"] or not teams or x["team"] in teams):
             continue
+        # supervisors move between teams during the day: rostered as a supervisor on any team is enough
+        if x["role"] == "Supervisor" and (mine["role"] == "Supervisor").any():
+            continue
         why = "Not on today's roster" if mine.empty else f"Rostered on team {', '.join(sorted(teams))}"
         cand = r_day[(r_day["team"] == x["team"]) & (r_day["role"] == x["role"])] if x["team"] else r_day.iloc[0:0]
         rows.append({"Form": FORM_DEFAULTS[x["form"]]["label"], "Team on form": x["team"] or "—",
