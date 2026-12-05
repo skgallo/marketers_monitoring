@@ -50,23 +50,31 @@ def _roster_sheet_id():
 TAB_COLS = {"fixes": FIX_COLS, "roster_changes": F.ROSTER_CHANGE_COLS, "adjust_expected": F.ADJUST_COLS}
 
 
+@st.cache_resource(show_spinner=False)
+def _roster_book():
+    """The roster spreadsheet opened once per app session (Google allows only ~60 reads a minute)."""
+    import gspread
+    from data_io import _service_account_info
+    info = _service_account_info()
+    sid = _roster_sheet_id()
+    if not info or not sid:
+        return None
+    return gspread.service_account_from_dict(info).open_by_key(sid)
+
+
 def _tab_ws(tab: str, create=False):
     """A worksheet in the roster Sheet via the service account (created with headers if asked), or None."""
     try:
         import gspread
-        from data_io import _service_account_info
-        info = _service_account_info()
-        sid = _roster_sheet_id()
-        if not info or not sid:
+        sh = _roster_book()
+        if sh is None:
             return None
-        sh = gspread.service_account_from_dict(info).open_by_key(sid)
         try:
             ws = sh.worksheet(tab)
         except gspread.WorksheetNotFound:
             if not create:
                 return None
             ws = sh.add_worksheet(tab, rows=500, cols=len(TAB_COLS[tab]))
-        if not ws.row_values(1):
             ws.update(values=[TAB_COLS[tab]], range_name="A1")
         return ws
     except Exception as e:
@@ -74,11 +82,16 @@ def _tab_ws(tab: str, create=False):
         return None
 
 
+@st.cache_data(ttl=300, show_spinner=False)
 def _load_tab(tab: str) -> pd.DataFrame:
+    """A corrections tab, read at most every 5 minutes (cleared as soon as something is saved)."""
     ws = _tab_ws(tab)
     if ws is not None:
         try:
-            return pd.DataFrame(ws.get_all_records(), dtype=str)
+            vals = ws.get_all_values()
+            if len(vals) > 1:
+                return pd.DataFrame(vals[1:], columns=vals[0]).astype(str)
+            return pd.DataFrame(columns=vals[0] if vals else TAB_COLS[tab])
         except Exception as e:
             st.session_state["sheet_error"] = str(e)
     url = st.secrets.get(f"{tab}_url")
@@ -133,9 +146,9 @@ def saved_list(tab: str, label_cols: dict, key: str):
         keep = saved[~new_sv["Undo?"].values]
         err = _rewrite_tab(tab, keep)
         if err:
-            st.error(f"Could not save: {err}. {SHARE_HINT}")
+            st.error(f"Could not save: {err}. " + ("Google's limit of reads per minute was reached — wait a minute and save again." if "429" in str(err) else SHARE_HINT))
         else:
-            load_all.clear(); st.rerun()
+            load_all.clear(); _load_tab.clear(); st.rerun()
 
 
 
@@ -201,7 +214,7 @@ def show(t, css):
 c1, c2 = st.columns([6, 1])
 c1.title("🗂️ Forms and Attendance")
 if c2.button("🔄 Refresh"):
-    load_all.clear()
+    load_all.clear(); _load_tab.clear()
     st.rerun()
 
 roster, plan, subs, status, roster_changes, adjust_raw = load_all()
@@ -286,9 +299,9 @@ with tab_day:
                 err = _append_tab("roster_changes", [[str(D.date()), team, role, planned, new.strip(), why,
                                                       dt.datetime.now().strftime("%Y-%m-%d %H:%M")]])
                 if err:
-                    st.error(f"Could not save: {err}. {SHARE_HINT}")
+                    st.error(f"Could not save: {err}. " + ("Google's limit of reads per minute was reached — wait a minute and save again." if "429" in str(err) else SHARE_HINT))
                 else:
-                    load_all.clear(); st.rerun()
+                    load_all.clear(); _load_tab.clear(); st.rerun()
         st.markdown("**Saved roster changes**")
         saved_list("roster_changes", {"planned": "Planned", "new": "Worked instead"}, "rc_saved")
 
@@ -318,9 +331,9 @@ with tab_day:
                 err = _append_tab("adjust_expected", [[str(D.date()), person, form_lbl, code, int(n_exp), why2.strip(),
                                                        dt.datetime.now().strftime("%Y-%m-%d %H:%M")]])
                 if err:
-                    st.error(f"Could not save: {err}. {SHARE_HINT}")
+                    st.error(f"Could not save: {err}. " + ("Google's limit of reads per minute was reached — wait a minute and save again." if "429" in str(err) else SHARE_HINT))
                 else:
-                    load_all.clear(); st.rerun()
+                    load_all.clear(); _load_tab.clear(); st.rerun()
         st.markdown("**Saved adjustments**")
         saved_list("adjust_expected", {"expected": "Expected"}, "ax_saved")
 
@@ -359,7 +372,7 @@ with tab_day:
                              "(hfc-dashboard@recruitment-hfc-dashboard.iam.gserviceaccount.com) as **Editor**.")
                 else:
                     st.success(f"Saved {len(rows)} fix(es).")
-                    load_all.clear()
+                    load_all.clear(); _load_tab.clear()
                     st.rerun()
 
     with st.expander("✏️ Saved name fixes — change or undo"):
@@ -385,7 +398,7 @@ with tab_day:
                     st.error(f"Could not save: {err}")
                 else:
                     st.success(f"Saved — {len(new_sv) - len(keep)} removed, {len(keep)} kept.")
-                    load_all.clear()
+                    load_all.clear(); _load_tab.clear()
                     st.rerun()
 
     _nd = {c: l for c, l in NOT_EXPECTED.items() if c in set(plan_all.loc[plan_all["date"] == pd.Timestamp(day), "code"])}

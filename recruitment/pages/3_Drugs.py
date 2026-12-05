@@ -52,6 +52,18 @@ def load():
 ALIAS_COLS = ["written", "same_as", "saved_at"]
 
 
+@st.cache_resource(show_spinner=False)
+def _alias_book():
+    import re
+    import gspread
+    from data_io import _service_account_info
+    info = _service_account_info()
+    m = re.search(r"/spreadsheets/d/([A-Za-z0-9_-]+)", str(st.secrets.get("roster_url", "")))
+    if not info or not m:
+        return None
+    return gspread.service_account_from_dict(info).open_by_key(m.group(1))
+
+
 def _alias_ws(create=False):
     """'drug_aliases' tab in the roster Sheet (service account), or None."""
     import re
@@ -62,14 +74,13 @@ def _alias_ws(create=False):
         m = re.search(r"/spreadsheets/d/([A-Za-z0-9_-]+)", str(st.secrets.get("roster_url", "")))
         if not info or not m:
             return None
-        sh = gspread.service_account_from_dict(info).open_by_key(m.group(1))
+        sh = _alias_book()
         try:
             ws = sh.worksheet("drug_aliases")
         except gspread.WorksheetNotFound:
             if not create:
                 return None
             ws = sh.add_worksheet("drug_aliases", rows=500, cols=len(ALIAS_COLS))
-        if not ws.row_values(1):
             ws.update(values=[ALIAS_COLS], range_name="A1")
         return ws
     except Exception as e:

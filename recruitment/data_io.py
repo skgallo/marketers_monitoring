@@ -209,10 +209,16 @@ def _sheets_client():
     return gspread.service_account_from_dict(_service_account_info())
 
 
+@st.cache_resource(show_spinner=False)
+def _hfc_book():
+    """The HFC spreadsheet opened once per app session (Google allows only ~60 reads a minute)."""
+    return _sheets_client().open_by_key(_sheet_id())
+
+
 def _reviews_worksheet():
     """The reviews worksheet, created (with headers) if it doesn't exist yet."""
     import gspread
-    sh = _sheets_client().open_by_key(_sheet_id())
+    sh = _hfc_book()
     try:
         ws = sh.worksheet(REVIEWS_TAB)
     except gspread.WorksheetNotFound:
@@ -234,7 +240,7 @@ FEEDBACK_COLUMNS = ["timestamp", "date", "enumerator", "rides", "supervised", "m
 def _worksheet(tab: str, columns: list):
     """Any tab in the Sheet, created with headers if it doesn't exist yet."""
     import gspread
-    sh = _sheets_client().open_by_key(_sheet_id())
+    sh = _hfc_book()
     try:
         ws = sh.worksheet(tab)
     except gspread.WorksheetNotFound:
