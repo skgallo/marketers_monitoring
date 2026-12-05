@@ -120,6 +120,11 @@ if c2.button("🔄 Refresh"):
     st.rerun()
 
 F, D, R, plan, status = load()
+try:
+    from data_io import load_ride_outcomes
+    NOT_EXPECTED = AF.rides_not_expected(load_ride_outcomes())
+except Exception:
+    NOT_EXPECTED = {}
 aliases = load_aliases()
 DR.set_aliases(aliases)            # 'Ronamox' = 'Ronamox 500' etc., saved below
 for df in (F, D, R, plan):
@@ -161,7 +166,11 @@ st.caption("The drugs the E4 recorded, in the order pitched (a bundle counts as 
            "**Order**: compared with the marketer's first ride of the day — red if the order changes, "
            "amber if a drug was dropped or added. **Ran out (stockout)**: the marketer ran out of that drug while "
            "selling it (F.12). **Not in the morning list**: pitched but not in Drug Info.")
-rt, rtc = DR.ride_table(R, F, D, day, plan)
+plan_exp = plan[~plan["code"].isin(NOT_EXPECTED)] if not plan.empty else plan
+rt, rtc = DR.ride_table(R, F, D, day, plan_exp)
+_nd = [f"{c} — {l}" for c, l in NOT_EXPECTED.items() if not plan.empty and c in set(plan.loc[plan["date"] == day, "code"])]
+if _nd:
+    st.caption("Not expected (ride outcome set on the main page): " + " · ".join(_nd))
 if not rt.empty:
     checked = rt[~rt["Pitch"].eq("Sit down") & ~rt["Drugs pitched (in order)"].eq("no Script Checklist yet")]
     k = st.columns(3)

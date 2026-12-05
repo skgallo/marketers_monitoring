@@ -456,3 +456,44 @@ if __name__ == "__main__":
 
     prepared = prepare_submissions(subs)
     print(diagnostics(subs, bc, prepared))
+
+
+# ---------------------------------------------------------------------------
+# Ride outcomes — one decision per planned ride (Done / Not done / Stopped – invalid / Redone as another ride)
+# Saved to the 'ride_outcomes' tab of the HFC Sheet (same Sheet as reviews). The latest row per code wins.
+# ---------------------------------------------------------------------------
+RIDE_OUTCOME_TAB = "ride_outcomes"
+RIDE_OUTCOME_COLUMNS = ["timestamp", "batch_code", "outcome", "reason", "replacement_code", "saved_by"]
+
+
+@st.cache_data(ttl=300)
+def load_ride_outcomes() -> pd.DataFrame:
+    """Saved ride outcomes (empty if none / saving not set up). Fallback: ride_outcomes_url (CSV link)."""
+    if can_write_reviews():
+        try:
+            ws, _ = _worksheet(RIDE_OUTCOME_TAB, RIDE_OUTCOME_COLUMNS)
+            values = ws.get_all_values()
+            if len(values) > 1:
+                return pd.DataFrame(values[1:], columns=values[0])
+            return pd.DataFrame(columns=RIDE_OUTCOME_COLUMNS)
+        except Exception:
+            pass
+    try:
+        url = st.secrets.get("ride_outcomes_url")
+    except Exception:
+        url = None
+    if url:
+        try:
+            return pd.read_csv(url, dtype=str).fillna("")
+        except Exception:
+            pass
+    return pd.DataFrame(columns=RIDE_OUTCOME_COLUMNS)
+
+
+def append_ride_outcomes(rows: list) -> int:
+    if not rows:
+        return 0
+    ws, header = _worksheet(RIDE_OUTCOME_TAB, RIDE_OUTCOME_COLUMNS)
+    ws.append_rows([[str(r.get(c, "") or "") for c in header] for r in rows], value_input_option="RAW")
+    load_ride_outcomes.clear()
+    return len(rows)

@@ -398,7 +398,9 @@ def ride_table(R: pd.DataFrame, F: pd.DataFrame, D: pd.DataFrame, day, plan: pd.
                 row[CORE_LABEL[c]] = "—"
             row.update({"4 core drugs pitched": "n/a (Sit down)", "Order": "n/a",
                         "Not in the morning list": "—"})
-            s = {k: GREY for k in row}
+            # the ride and its checklist are there: normal text; only the not-applicable cells are grey
+            s = {k: ("" if k in ("Team", "Marketer", "Ride", "Pitch") else GREY) for k in row}
+            s["Drugs pitched (in order)"] = GREEN if not x["pitched"] else ""
             if x["pitched"]:
                 row["4 core drugs pitched"], s["4 core drugs pitched"] = "⚠ drugs recorded on a Sit down ride", RED
             rows.append(row); sty.append(s)

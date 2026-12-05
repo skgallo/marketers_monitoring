@@ -51,11 +51,13 @@ PERF_TARGET     = 0.80 # performance rates below this are shown in red
 TREAT = {"S": "Sit down", "N": "Normal", "P": "Peddling"}
 
 STATUS_RANK = {
-    "Validity at risk": -1, "Wrong code selected": 0, "Not-allowed change": 1, "Duplicate E1": 2, "To confirm": 3,
+    "Not done": -3, "Stopped – invalid": -2, "Redone as another ride": -2, "Validity at risk": -1, "Wrong code selected": 0, "Not-allowed change": 1, "Duplicate E1": 2, "To confirm": 3,
     "Supervisor only": 4, "Not submitted": 5, "Done as planned": 6,
 }
 STATUS_STYLE = {
-    "Validity at risk": RED, "Wrong code selected": RED, "Not-allowed change": RED, "Duplicate E1": RED, "To confirm": BLUE,
+    "Not done": "color:#555555;font-weight:600;background-color:#EEEEEE",
+    "Stopped – invalid": "color:#8B0000;font-weight:600;background-color:#F6E3E3",
+    "Redone as another ride": "color:#5B4BB7;font-weight:600", "Validity at risk": RED, "Wrong code selected": RED, "Not-allowed change": RED, "Duplicate E1": RED, "To confirm": BLUE,
     "Supervisor only": BLUE, "Not submitted": GRAY, "Done as planned": GREEN,
 }
 
@@ -790,6 +792,9 @@ def ride_ledger(subs: pd.DataFrame, batch_codes: pd.DataFrame,
             "Needs decision on": ", ".join(undecided) or "—",
             "_needs_decision": bool(undecided),
             "_issues":        issues,
+            "_part_text":     part_text,
+            "_stop_codes":    sorted({_code(x) for x in d.get("ride_stop", pd.Series(dtype=str)) if _code(x)}),
+            "_restarted":     bool(restart_note),
             "_checks":        checks,
             "_fix_needed":    fix_needed,
             "_tags":          tags,
@@ -1020,7 +1025,12 @@ def today_board(ledger: pd.DataFrame, day, extra_checks: dict | None = None) -> 
             had_issues = r["_tags"] != ["Done as planned"]
             p = parse_batch_code(r["Planned code"])
             acts = []
-            if tags == ["Not submitted"]:
+            oc = r.get("_outcome") or "Done"
+            if oc == "Not done" or (oc == "Redone as another ride" and r["_tags"] == ["Redone as another ride"]):
+                state = "Not done" if oc == "Not done" else "Redone"
+                acts = [] if oc != "Not done" else \
+                    ["Not done" + (f": {r.get('_outcome_reason')}" if r.get("_outcome_reason") else "")]
+            elif tags == ["Not submitted"]:
                 if r["_ride_n"] < last_in:
                     state, acts = "Overdue", ["Chase E1 + supervisor forms — a later ride is already in"]
                 else:
@@ -1044,6 +1054,9 @@ def today_board(ledger: pd.DataFrame, day, extra_checks: dict | None = None) -> 
                     state = "To correct"
                 else:
                     state = "Reviewed" if had_issues else "OK"
+            if oc in ("Stopped – invalid", "Redone as another ride"):
+                acts.insert(0, oc + (f" → {r.get('_outcome_replacement')}" if r.get("_outcome_replacement") else "")
+                            + (f": {r.get('_outcome_reason')}" if r.get("_outcome_reason") else ""))
             rows.append({
                 "Ride":       r["_ride"],
                 "Planned":    f"{p['route'] or ''} · {TREAT.get(p['treatment'], p['treatment'] or '')}",
@@ -1058,7 +1071,7 @@ def today_board(ledger: pd.DataFrame, day, extra_checks: dict | None = None) -> 
             styles.append(state)
         t = pd.DataFrame(rows)
         css = _empty_css(t)
-        state_css = {"OK": GREEN, "Reviewed": GREEN, "Action": RED, "Overdue": RED, "Waiting": GRAY,
+        state_css = {"OK": GREEN, "Reviewed": GREEN, "Action": RED, "Overdue": RED, "Waiting": GRAY, "Not done": GRAY, "Redone": PURPLE,
                      "To correct": PURPLE}
         for i, st_ in enumerate(styles):
             css.at[i, "State"] = state_css.get(st_, "")
@@ -1068,7 +1081,7 @@ def today_board(ledger: pd.DataFrame, day, extra_checks: dict | None = None) -> 
                 css.at[i, "Action"] = PURPLE
             if st_ == "Waiting":
                 css.loc[i] = GRAY
-        css.loc[t["E1"].str.startswith("✗") & (t["State"] != "Waiting"), "E1"] = RED
+        css.loc[t["E1"].str.startswith("✗") & ~t["State"].isin(["Waiting", "Not done", "Redone"]), "E1"] = RED
         css.loc[t["Checks"] != "—", "Checks"] = AMBER
         out[team] = (t, css)
     return out
@@ -2674,6 +2687,7 @@ def ride_facts(subs: pd.DataFrame, batch_codes: pd.DataFrame | None = None,
         mkt = _txt(r.get("mm_act_mkt")) or _txt(r.get("a_mkt_id")) or _txt(r.get("a03_r"))
         rows.append({
             "form_id": _txt(r.get("form_id")), "person": _txt(r["person"]),
+            "planned": _txt(ident.at[i, "planned"]),
             "date": ident.at[i, "date"], "day": fmt_day(ident.at[i, "date"]),
             "team": str(ident.at[i, "team"] or ""), "ride_no": str(ident.at[i, "ride"] or ""),
             "direction": route, "corridor": "–".join(sorted([route[:2], route[2:]])) if len(route) == 4 else route,
@@ -3143,4 +3157,114 @@ def media_index(subs: pd.DataFrame, batch_codes: pd.DataFrame | None = None,
         out.append({"label": f"{rc['Ride date']} · team {rc['Team']} · ride {rc['Ride #']} · {_txt(r['person'])}"
                              f" · {rc['Treatment']}",
                     "form_id": _txt(r.get("form_id")), "files": files})
+    return out
+
+
+# ---------------------------------------------------------------------------
+# RIDE OUTCOMES — one decision per planned ride, used on every page
+# ---------------------------------------------------------------------------
+RIDE_OUTCOMES = ["Done", "Not done", "Stopped – invalid", "Redone as another ride"]
+OUTCOME_HELP = {
+    "Done": "The ride happened as planned (default).",
+    "Not done": "Never started (no bus, marketer absent, cancelled…). No forms expected; left out of all checks.",
+    "Stopped – invalid": "Started but can't count. Forms still expected; left out of averages and treatment balance.",
+    "Redone as another ride": "Repeated under another code / day — give the replacement code.",
+}
+
+
+def outcome_map(saved: pd.DataFrame | None) -> dict:
+    """{batch code: {'outcome', 'reason', 'replacement'}} — the latest saved row per code."""
+    out = {}
+    if saved is None or saved.empty or "batch_code" not in saved.columns:
+        return out
+    for _, r in saved.iterrows():
+        code = _txt(r.get("batch_code"))
+        oc = _txt(r.get("outcome"))
+        if code and oc in RIDE_OUTCOMES:
+            out[code] = {"outcome": oc, "reason": _txt(r.get("reason")),
+                         "replacement": _txt(r.get("replacement_code"))}
+    return out
+
+
+def suggested_outcome(row) -> tuple[str, str]:
+    """(outcome, why) suggested from the forms of one ledger row."""
+    txt = " ".join(_txt(x) for x in row.get("_issues") or []) if isinstance(row.get("_issues"), list) else ""
+    tags = row.get("_tags") or []
+    status = _txt(row.get("Status"))
+    codes = set(row.get("_stop_codes") or [])
+    if "2" in codes:
+        return "Stopped – invalid", "E1: ride stopped after sign-up cards were used"
+    if "1" in codes and not row.get("_restarted"):
+        return "Not done", "E1: ride stopped before any card was used and not restarted"
+    return "", ""
+
+
+def apply_ride_outcomes(ledger: pd.DataFrame, css: pd.DataFrame, saved: pd.DataFrame | None):
+    """Adds 'Ride outcome' to the ledger and lets a saved outcome decide the status:
+    Not done → status 'Not done' (nothing expected); Stopped – invalid / Redone → shown first in the status."""
+    if ledger is None or ledger.empty:
+        return ledger, css
+    om = outcome_map(saved)
+    t, c = ledger.copy(), css.copy()
+    shown, eff, sugg, reason, repl = [], [], [], [], []
+    for i, r in t.iterrows():
+        code = r["Planned code"]
+        s_oc, s_why = suggested_outcome(r)
+        if code in om:
+            o = om[code]
+            eff.append(o["outcome"]); reason.append(o["reason"]); repl.append(o["replacement"])
+            txt = o["outcome"] + (f" → {o['replacement']}" if o["replacement"] else "") + (f" — {o['reason']}" if o["reason"] else "")
+            shown.append("✓ " + txt)
+        else:
+            eff.append("Done"); reason.append(""); repl.append("")
+            shown.append(f"Suggested: {s_oc} ({s_why})" if s_oc else "Done (default)")
+        sugg.append(s_oc)
+    t.insert(1, "Ride outcome", shown)
+    t["_outcome"], t["_outcome_suggested"], t["_outcome_reason"], t["_outcome_replacement"] = eff, sugg, reason, repl
+    c.insert(1, "Ride outcome", ["" for _ in range(len(c))])
+    for i, (oc, sg) in enumerate(zip(eff, sugg)):
+        idx = t.index[i]
+        if oc == "Not done":
+            t.at[idx, "Status"] = "Not done"
+            t.at[idx, "_tags"] = ["Not done"]; t.at[idx, "_open_tags"] = []
+            t.at[idx, "_undecided_tags"] = []; t.at[idx, "_needs_decision"] = False
+            c.at[idx, "Status"] = STATUS_STYLE["Not done"]
+            c.at[idx, "Ride outcome"] = STATUS_STYLE["Not done"]
+        elif oc == "Redone as another ride" and t.at[idx, "_tags"] == ["Not submitted"]:
+            t.at[idx, "Status"] = oc                       # nothing expected under this code
+            t.at[idx, "_tags"] = [oc]; t.at[idx, "_open_tags"] = []
+            t.at[idx, "_undecided_tags"] = []; t.at[idx, "_needs_decision"] = False
+            c.at[idx, "Status"] = STATUS_STYLE[oc]; c.at[idx, "Ride outcome"] = STATUS_STYLE[oc]
+        elif oc in ("Stopped – invalid", "Redone as another ride"):
+            t.at[idx, "Status"] = oc + " + " + t.at[idx, "Status"]
+            c.at[idx, "Status"] = STATUS_STYLE[oc]
+            c.at[idx, "Ride outcome"] = STATUS_STYLE[oc]
+        elif sg:
+            c.at[idx, "Ride outcome"] = AMBER
+        else:
+            c.at[idx, "Ride outcome"] = GRAY
+    return t, c
+
+
+def outcome_codes(saved: pd.DataFrame | None, *outcomes) -> set:
+    """Planned codes whose saved outcome is one of `outcomes`."""
+    return {k for k, v_ in outcome_map(saved).items() if v_["outcome"] in outcomes}
+
+
+def outcome_summary(ledger: pd.DataFrame) -> pd.DataFrame:
+    """Per day: planned / done / not done / stopped – invalid / redone / no forms yet."""
+    if ledger is None or ledger.empty or "_outcome" not in ledger.columns:
+        return pd.DataFrame()
+    d = ledger.copy()
+    d["_no_forms"] = d["_tags"].map(lambda x: x == ["Not submitted"]) & (d["_outcome"] == "Done")
+    d["_done"] = (d["_outcome"] == "Done") & ~d["_no_forms"]
+    rows = []
+    for day_, x in d.groupby("_date"):
+        rows.append({"_date": day_, "Planned": len(x), "Done": int(x["_done"].sum()),
+                     "Not done": int((x["_outcome"] == "Not done").sum()),
+                     "Stopped – invalid": int((x["_outcome"] == "Stopped – invalid").sum()),
+                     "Redone as another ride": int((x["_outcome"] == "Redone as another ride").sum()),
+                     "No forms yet (outcome not set)": int(x["_no_forms"].sum())})
+    out = pd.DataFrame(rows)
+    out.insert(0, "Day", out.pop("_date").map(fmt_day))
     return out

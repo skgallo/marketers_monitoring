@@ -643,3 +643,23 @@ def parse_adjustments(adj: pd.DataFrame):
         if pd.notna(d) and str(x["name"]).strip():
             people[(d, norm_name(x["name"]), form)] = (int(n), why)
     return people, cards
+
+
+# --------------------------------------------------------------------------- ride outcomes (set on the main page)
+def rides_not_expected(saved: pd.DataFrame) -> dict:
+    """{batch code: label} for rides whose latest saved outcome means no forms are expected:
+    'Not done' or 'Redone as another ride' (the replacement code is expected instead)."""
+    out = {}
+    if saved is None or saved.empty or "batch_code" not in saved.columns:
+        return out
+    for _, r in saved.iterrows():
+        code, oc = str(r.get("batch_code") or "").strip(), str(r.get("outcome") or "").strip()
+        if not code:
+            continue
+        if oc in ("Not done", "Redone as another ride"):
+            rep = str(r.get("replacement_code") or "").strip()
+            why = str(r.get("reason") or "").strip()
+            out[code] = oc + (f" → {rep}" if rep else "") + (f" ({why})" if why else "")
+        else:
+            out.pop(code, None)          # a later 'Done' / 'Stopped – invalid' undoes it
+    return out

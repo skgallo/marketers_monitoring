@@ -23,6 +23,7 @@ import pandas as pd
 import streamlit as st
 
 from auth import require_password
+from data_io import load_ride_outcomes, append_ride_outcomes
 from data_io import load_data, load_reviews, append_reviews, can_write_reviews, diagnostics, load_e4, \
     write_patterns, patterns_sheet_id, can_fetch_media, fetch_attachment
 import datetime as dt
@@ -132,6 +133,10 @@ except Exception as _e:
     e4obs_all, e4_problems = {}, {}
 
 ledger_all, ledger_css_all = v.ride_ledger(subs, batch_codes, reviews, e4_problems)
+# One outcome per planned ride (Done / Not done / Stopped – invalid / Redone), saved in the ride_outcomes tab
+ride_outcomes = load_ride_outcomes()
+ledger_all, ledger_css_all = v.apply_ride_outcomes(ledger_all, ledger_css_all, ride_outcomes)
+EXCLUDED_CODES = v.outcome_codes(ride_outcomes, "Not done", "Stopped – invalid", "Redone as another ride")
 try:
     _xt_all, _, _ = v.timing_crosscheck(subs, e4_all, batch_codes, reviews)
     verdicts_all, flips_by_code = v.crosscheck_verdicts(_xt_all)
@@ -210,6 +215,12 @@ with tab0:
         last = forms_day["submitted_at"].max() if not forms_day.empty else pd.NaT
         c[3].metric("Last form", (last.tz_localize("UTC").tz_convert("Africa/Freetown").strftime("%H:%M")
                                   if pd.notna(last) else "—"))
+        _sm = v.outcome_summary(ledger_all[ledger_all["_date"] == day])
+        if not _sm.empty:
+            r_ = _sm.iloc[0]
+            st.caption(f"**Ride outcomes:** {r_['Done']} done · {r_['Not done']} not done · {r_['Stopped – invalid']} "
+                       f"stopped – invalid · {r_['Redone as another ride']} redone · {r_['No forms yet (outcome not set)']} "
+                       "no forms yet. Set outcomes in tab 1.")
         st.caption("🔴 Action / Overdue — not reviewed yet · 🟣 To correct — reviewed, correction still to make · "
                    "🟢 OK / Reviewed · ⚪ Waiting — ride not done yet. "
                    "Press 🔄 Refresh for the newest forms. Record decisions in tab 1.")
@@ -266,6 +277,68 @@ with tab1:
         st.warning(reviews.attrs["error"])
     show(ledger[m], ledger_css[m])
     download(ledger[m], "ride_verification.csv", "dl_ledger")
+
+    # ---- Ride outcomes --------------------------------------------------------
+    st.markdown("#### Ride outcomes — which rides were done, not done or invalid")
+    st.caption("One outcome per planned ride, used on every page. **Done** (default) · **Not done** = never started: "
+               "no forms expected anywhere and left out of all checks · **Stopped – invalid** = started but can't count: "
+               "left out of averages and treatment balance · **Redone as another ride** = give the replacement code. "
+               "Rides where the E1 reported a stop show a suggestion. Saved to the *ride_outcomes* tab of the HFC Sheet "
+               "(the latest saved outcome for a code wins); the cleaning code can read the same tab.")
+    sm = v.outcome_summary(ledger)
+    if not sm.empty:
+        st.dataframe(sm, hide_index=True, width="stretch")
+    oc_ed = ledger[["Planned code", "_date", "_team", "_ride", "E1 form", "Supervisor form", "Ride outcome",
+                    "_outcome", "_outcome_suggested", "_outcome_reason", "_outcome_replacement"]].copy()
+    oc_ed.insert(0, "Day", oc_ed.pop("_date").map(v.fmt_day))
+    oc_ed = oc_ed.rename(columns={"_team": "Team", "_ride": "Ride", "Ride outcome": "Current"})
+    oc_ed["Outcome"] = [s_ if (o_ == "Done" and s_ and not cur.startswith("✓")) else o_
+                        for o_, s_, cur in zip(oc_ed["_outcome"], oc_ed["_outcome_suggested"], oc_ed["Current"])]
+    oc_ed["Reason"] = oc_ed["_outcome_reason"]
+    oc_ed["Replacement code"] = oc_ed["_outcome_replacement"].replace("", None)
+    oc_ed = oc_ed.drop(columns=["_outcome", "_outcome_suggested", "_outcome_reason", "_outcome_replacement"])
+    only_set = st.toggle("Only rides with a suggestion or a saved outcome", value=False, key="oc_only")
+    if only_set:
+        oc_ed = oc_ed[oc_ed["Current"].str.startswith(("✓", "Suggested"))]
+    oc_ver = st.session_state.get("oc_ver", 0)
+    oc_out = st.data_editor(
+        oc_ed.reset_index(drop=True), key=f"oc_{oc_ver}", hide_index=True, width="stretch",
+        disabled=["Day", "Planned code", "Team", "Ride", "E1 form", "Supervisor form", "Current"],
+        column_config={
+            "Outcome": st.column_config.SelectboxColumn("Outcome", options=v.RIDE_OUTCOMES, width="medium",
+                                                        help=" · ".join(f"{k}: {h}" for k, h in v.OUTCOME_HELP.items())),
+            "Reason": st.column_config.TextColumn("Reason", width="large",
+                                                  help="e.g. no bus, marketer absent, rain, police stop"),
+            "Replacement code": st.column_config.SelectboxColumn(
+                "Replacement code", options=sorted(ledger_all["Planned code"].unique()) if not ledger_all.empty else [],
+                help="Only for 'Redone as another ride'"),
+        })
+    base = oc_ed.reset_index(drop=True)
+    changed = oc_out[(oc_out["Outcome"].fillna("") != "") & (
+        (oc_out["Outcome"] != base["Outcome"]) | (oc_out["Reason"].fillna("") != base["Reason"].fillna(""))
+        | (oc_out["Replacement code"].fillna("") != base["Replacement code"].fillna(""))
+        | (base["Current"].str.startswith("Suggested") & (oc_out["Outcome"] == base["Outcome"])))]
+    o0, o1, o2 = st.columns([2, 1, 3])
+    oc_name = o0.text_input("Your name", key="oc_name", placeholder="e.g. Sofia", label_visibility="collapsed")
+    save_oc = o1.button(f"💾 Save {len(changed)} outcome(s)", type="primary",
+                        disabled=not can_write_reviews() or changed.empty, key="oc_save")
+    o2.caption("Change the Outcome / Reason (and Replacement code for redone rides), then save. To accept a "
+               "suggestion, just save it. To undo, set the outcome back to Done and save.")
+    if save_oc:
+        who = (oc_name or st.session_state.get("reviewer", "")).strip()
+        if not who:
+            st.error("Add your name (box on the left) first.")
+        else:
+            now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            try:
+                n = append_ride_outcomes([{"timestamp": now, "batch_code": r_["Planned code"], "outcome": r_["Outcome"],
+                                           "reason": r_["Reason"] or "", "replacement_code": r_["Replacement code"] or "",
+                                           "saved_by": who} for _, r_ in changed.iterrows()])
+                st.session_state["oc_ver"] = oc_ver + 1
+                st.success(f"Saved {n} outcome(s).")
+                st.rerun()
+            except Exception as e_:
+                st.error(f"Could not save: {e_}")
 
     # ---- Record decisions --------------------------------------------------
     st.markdown("#### Record decisions")
@@ -580,6 +653,8 @@ with tab3:
                "average are coloured. Your review decisions apply.")
     rs = v.ride_summary(subs, batch_codes, reviews)
     facts = v.ride_facts(subs, batch_codes, reviews, verdicts_all, e4obs_all)
+    if not facts.empty and "planned" in facts.columns:      # not-done / invalid / redone rides don't count
+        facts = facts[~facts["planned"].isin(EXCLUDED_CODES)].reset_index(drop=True)
     if rs.empty or facts.empty:
         st.info("No E1 forms yet.")
     else:
@@ -753,6 +828,8 @@ with tab4:
     st.caption("Look back over several days to spot patterns: does an enumerator, route, team or marketer stand "
                "out, are the treatment arms balanced, and is anything getting better or worse over time?")
     facts_p = v.ride_facts(subs, batch_codes, reviews, verdicts_all, e4obs_all)
+    if not facts_p.empty and "planned" in facts_p.columns:      # not-done / invalid / redone rides don't count
+        facts_p = facts_p[~facts_p["planned"].isin(EXCLUDED_CODES)].reset_index(drop=True)
     if facts_p.empty:
         st.info("No E1 forms yet.")
     else:

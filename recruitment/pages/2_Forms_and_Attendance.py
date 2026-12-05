@@ -138,6 +138,17 @@ def saved_list(tab: str, label_cols: dict, key: str):
             load_all.clear(); st.rerun()
 
 
+
+
+def _ride_outcomes():
+    """Ride outcomes saved on the main page (ride_outcomes tab); empty if not available."""
+    try:
+        from data_io import load_ride_outcomes
+        return load_ride_outcomes()
+    except Exception:
+        return pd.DataFrame()
+
+
 # --------------------------------------------------------------------------- data
 def _read(url: str, name: str) -> pd.DataFrame:
     try:
@@ -207,6 +218,9 @@ roster["date"] = pd.to_datetime(roster["date"], errors="coerce", utc=True).dt.tz
 plan = plan.copy()
 plan["date"] = pd.to_datetime(plan["date"], errors="coerce", utc=True).dt.tz_localize(None).dt.normalize()
 roster = F.fix_roster_dates(roster, plan)
+NOT_EXPECTED = F.rides_not_expected(_ride_outcomes())       # rides marked Not done / Redone on the main page
+plan_all = plan
+plan = plan[~plan["code"].isin(NOT_EXPECTED)] if not plan.empty else plan
 roster = F.apply_roster_changes(roster, roster_changes)      # replacements made in the dashboard
 subs = F.rekey(subs, roster)
 adj, cards_adj = F.parse_adjustments(adjust_raw)
@@ -374,6 +388,10 @@ with tab_day:
                     load_all.clear()
                     st.rerun()
 
+    _nd = {c: l for c, l in NOT_EXPECTED.items() if c in set(plan_all.loc[plan_all["date"] == pd.Timestamp(day), "code"])}
+    if _nd:
+        st.info("Not expected (ride outcome set on the main page): "
+                + " · ".join(f"{c} — {l}" for c, l in _nd.items()))
     st.markdown("#### Rides")
     st.caption("Which per-ride forms came in for each planned ride (matched by batch code).")
     tr, trc = F.day_rides(day, roster, plan, subs)
