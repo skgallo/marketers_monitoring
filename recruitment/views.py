@@ -3219,6 +3219,26 @@ def apply_ride_outcomes(ledger: pd.DataFrame, css: pd.DataFrame, saved: pd.DataF
             eff.append("Done"); reason.append(""); repl.append("")
             shown.append(f"Suggested: {s_oc} ({s_why})" if s_oc else "Done (default)")
         sugg.append(s_oc)
+    # A saved outcome IS the decision on whether the ride counts: it settles the validity issues
+    # (ride stopped, another marketer, marketer spoke on a Sit down ride) — no separate review needed.
+    SETTLED = {"Ride stopped", "Other marketer", "Marketer spoke in pause", "Missing form"}
+    for i, r in t.iterrows():
+        if r["Planned code"] not in om:
+            continue
+        oc_ = om[r["Planned code"]]["outcome"]
+        t.at[i, "_issues"] = [{**it, "current": it["current"] or f"Ride outcome: {oc_}"} if it["part"] in SETTLED
+                              else it for it in (r["_issues"] or [])]
+        left = [it for it in t.at[i, "_issues"] if not it["current"]
+                and not (it["part"] == "Missing form" and it["detail"] == "No form submitted")]
+        t.at[i, "_open_tags"] = [x for x in (r["_open_tags"] or []) if x not in ("Validity at risk", "Not submitted",
+                                                                               "Supervisor only")]
+        t.at[i, "_undecided_tags"] = [x for x in (r["_undecided_tags"] or []) if x not in ("Validity at risk",)]
+        if not left:
+            t.at[i, "_needs_decision"] = False
+            t.at[i, "Needs decision on"] = "—"
+            if r["Review status"] in ("Not reviewed", "Partly reviewed", "—") or r["Review status"].startswith("Not"):
+                t.at[i, "Review status"] = f"✓ Reviewed (ride outcome: {oc_})"
+                c.at[i, "Review status"] = GREEN
     t.insert(1, "Ride outcome", shown)
     t["_outcome"], t["_outcome_suggested"], t["_outcome_reason"], t["_outcome_replacement"] = eff, sugg, reason, repl
     c.insert(1, "Ride outcome", ["" for _ in range(len(c))])
@@ -3236,7 +3256,9 @@ def apply_ride_outcomes(ledger: pd.DataFrame, css: pd.DataFrame, saved: pd.DataF
             t.at[idx, "_undecided_tags"] = []; t.at[idx, "_needs_decision"] = False
             c.at[idx, "Status"] = STATUS_STYLE[oc]; c.at[idx, "Ride outcome"] = STATUS_STYLE[oc]
         elif oc in ("Stopped – invalid", "Redone as another ride"):
-            t.at[idx, "Status"] = oc + " + " + t.at[idx, "Status"]
+            rest = [s_ for s_ in str(t.at[idx, "Status"]).split(" + ")
+                    if not s_.startswith(("Validity at risk", "Done as planned"))]   # settled by the outcome
+            t.at[idx, "Status"] = " + ".join([oc] + rest)
             c.at[idx, "Status"] = STATUS_STYLE[oc]
             c.at[idx, "Ride outcome"] = STATUS_STYLE[oc]
         elif sg:
