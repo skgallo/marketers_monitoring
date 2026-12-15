@@ -28,7 +28,7 @@ import pandas as pd
 # Every value can be overridden in Secrets, e.g.  [forms.bnb_dataentry]  person_col = "enum_name"
 # BnB Data Entry (Launch): enumerator choice list "enumerator_de" — note 42 is Mustapha Kargbo here,
 # while in the E4 lists (Drug Info, Script Checklist) 42 is Davida A L Yambasu.
-DE_CODES = {"11": "Misheal Sellu", "12": "Cecil Massaquoi", "13": "Kadija Esther Kamara", "14": "Daniel T G Sesay",
+DE_CODES = {"11": "Mishael Sellu", "12": "Cecil Massaquoi", "13": "Kadija Esther Kamara", "14": "Daniel T G Sesay",
             "44": "Fatorma Sheriff", "21": "Celia A R King", "22": "Johnrietta R Sesay", "23": "Lahai Mustapha",
             "24": "Abdul Aziz Conteh", "25": "Ronald Deen", "26": "Folarin Joah", "27": "Wilfred EA Conteh",
             "1": "Daniella Mansaray", "41": "Aminata Kamara", "42": "Mustapha Kargbo", "43": "Mamusu Bangura",
@@ -47,7 +47,7 @@ FORM_DEFAULTS = {
         "exclude": {},
         "code_maps": {"Supervisor": {"1": "Daniella Mansaray", "2": "Fatu Conteh", "3": "Joseph Samuels",
                                      "4": "Kadiatu Nabay", "5": "Sahr Fasuluku"},
-                      "E1": {"11": "Misheal Sellu", "12": "Cecil Massaquoi", "13": "Kadija Esther Kamara",
+                      "E1": {"11": "Mishael Sellu", "12": "Cecil Massaquoi", "13": "Kadija Esther Kamara",
                              "14": "Daniel T G Sesay", "44": "Fatorma Sheriff"}},
     },
     "script": {
@@ -123,7 +123,8 @@ _CODE_RE = re.compile(r"^(\d{8})(\d)(\d+)([A-Z]{4})(\d+)([A-Z])$")
 
 
 # --------------------------------------------------------------------------- helpers
-NAME_ALIASES = {"kadie": "kadiatunabay", "kadienabay": "kadiatunabay"}   # nicknames used in the roster
+NAME_ALIASES = {"kadie": "kadiatunabay", "kadienabay": "kadiatunabay",
+                "mishealsellu": "mishaelsellu", "michaelsellu": "mishaelsellu"}   # old spellings   # nicknames used in the roster
 
 
 def norm_name(x) -> str:
@@ -395,20 +396,25 @@ def day_rides(day, roster: pd.DataFrame, plan: pd.DataFrame, subs: pd.DataFrame)
 
 
 def fix_roster_dates(roster: pd.DataFrame, plan: pd.DataFrame) -> pd.DataFrame:
-    """Google Sheets can read 12/11/2026 as 11 Dec. If a roster date isn't a planned day but the same date with
-    day and month swapped is, use the swapped one."""
+    """Google Sheets can export 12/5/2026 (5 Dec, US format) and it gets read as 12 May. If a roster date falls
+    outside the round (planned ride days ± 10 days) but the same date with day and month swapped falls inside,
+    use the swapped one. This also catches data-entry and preparation days, which have no rides."""
     if roster is None or roster.empty or plan is None or plan.empty:
         return roster
-    planned = set(plan["date"].dropna())
+    pd_ = plan["date"].dropna()
+    if pd_.empty:
+        return roster
+    lo, hi = pd_.min() - pd.Timedelta(days=10), pd_.max() + pd.Timedelta(days=10)
+    inside = lambda x: lo <= x <= hi
     r = roster.copy()
     def fix(d):
-        if pd.isna(d) or d in planned or d.day > 12:
+        if pd.isna(d) or inside(d) or d.day > 12:
             return d
         try:
             sw = pd.Timestamp(year=d.year, month=d.day, day=d.month)
         except ValueError:
             return d
-        return sw if sw in planned else d
+        return sw if inside(sw) else d
     r["date"] = r["date"].map(fix)
     return r
 
@@ -665,4 +671,21 @@ def rides_not_expected(saved: pd.DataFrame) -> dict:
             out[code] = oc + (f" → {rep}" if rep else "") + (f" ({why})" if why else "")
         else:
             out.pop(code, None)          # a later 'Done' / 'Stopped – invalid' undoes it
+    return out
+
+
+def ride_outcome_labels(saved: pd.DataFrame) -> dict:
+    """{batch code: (outcome, label)} for every ride whose latest saved outcome isn't 'Done'."""
+    out = {}
+    if saved is None or saved.empty or "batch_code" not in saved.columns:
+        return out
+    for _, r in saved.iterrows():
+        code, oc = str(r.get("batch_code") or "").strip(), str(r.get("outcome") or "").strip()
+        if not code or not oc:
+            continue
+        if oc == "Done":
+            out.pop(code, None)
+            continue
+        rep, why = str(r.get("replacement_code") or "").strip(), str(r.get("reason") or "").strip()
+        out[code] = (oc, oc + (f" → {rep}" if rep else "") + (f" ({why})" if why else ""))
     return out
