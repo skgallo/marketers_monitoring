@@ -1191,6 +1191,9 @@ def assess_issues(row) -> dict:
                 items.append(f"{label} (reason given)"); n_expl += 1
             elif external:
                 items.append(f"{label} (disruption)"); n_expl += 1
+            elif _code(row.get("ride_stop")) in ("1", "2") or _code(row.get("ride_incomplete")) == "1":
+                # the form doesn't ask for a reason when the ride was stopped: the stop is the reason
+                items.append(f"{label} (ride stopped)"); n_expl += 1
             else:
                 items.append(f"{label} (no reason)")
     recording = [label for flag, label in RECORDING_DEFS if _num(row.get(flag)) == 1]
@@ -1251,7 +1254,9 @@ def fidelity_table(subs: pd.DataFrame, batch_codes: pd.DataFrame | None = None,
             COL_GAP:               fmt_val(r.get("pitch_start_gap")),
             "Pitch start reason":  _txt(r.get("pitch_start_gap_explanation")) or "—",
             COL_RIDE:              fmt_val(r.get("ride_duration")),
-            "Ride dur. reason":    _txt(r.get("ride_duration_explanation")) or "—",
+            "Ride dur. reason":    _txt(r.get("ride_duration_explanation")) or (
+                "Ride stopped (reason not asked)" if _code(r.get("ride_stop")) in ("1", "2")
+                or _code(r.get("ride_incomplete")) == "1" else "—"),
             "Completion":          COMPLETION_LABELS.get(_code(r.get("ride_completion_outcome")), "—"),
             "Not completed — why": "; ".join(x for x in [_txt(r.get("signup_completed_why")),
                                                            _txt(r.get("pitchpause_completed_why"))] if x) or "—",

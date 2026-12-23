@@ -57,7 +57,7 @@ NORMAL_PITCH_MIN     = 15   # Normal: marketer pitch at least 15 min (same as th
 PEDDLING_PITCH_MIN   = 12   # Peddling (pitch ~15 min): at least 12 min ...
 #                             ... unless the pitch ran until the end of the ride
 PAUSE_END_TOL_MIN    = 2    # Sit down: pause must last until the ride ends (ends ≤ 2 min before ride end)
-RIDE_MIN_MIN         = 35   # Flag 6: minimum expected ride duration (10 ann/signup + 25 pause/pitch)
+RIDE_MIN_MIN         = 30   # Flag 6: short ride — same 30-min threshold as the form (flag_ride_duration)
 SIGNUP_MIN           = 14   # Flag 7: minimum expected sign-ups
 
 TEST_USERNAMES = {'testing', 'test', 'skgallo@uchicago.edu'}   # drop these submissions (lowercase)
@@ -858,7 +858,7 @@ E4_OBSERVER_LABELS = {'41': 'Aminata Kamara', '42': 'Davida A L Yambasu', '43': 
                       '44': 'Fatorma Sheriff', '14': 'Daniel T G Sesay'}
 E4_SUPERVISOR_LABELS = {'1': 'Daniella Mansaray', '2': 'Kadiatu Nabay', '3': 'Sahr Fasuluku',
                         '4': 'Joseph Samuels', '5': 'Fatu Conteh'}
-E1_LABELS_NOV = {'11': 'Misheal Sellu', '12': 'Cecil Massaquoi', '13': 'Kadija Esther Kamara',
+E1_LABELS_NOV = {'11': 'Mishael Sellu', '12': 'Cecil Massaquoi', '13': 'Kadija Esther Kamara',
                  '14': 'Daniel T G Sesay', '44': 'Fatorma Sheriff'}
 
 
